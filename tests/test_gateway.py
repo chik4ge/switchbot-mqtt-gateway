@@ -15,6 +15,7 @@ from switchbot_mqtt_gateway.switchbot.capabilities.color_temperature_light impor
     set_color_temperature_light,
 )
 from switchbot_mqtt_gateway.switchbot.capabilities.dimmable_light import set_light
+from switchbot_mqtt_gateway.switchbot.devices.ble_ceiling_light import BleCeilingLight
 from switchbot_mqtt_gateway.switchbot.devices.registry import profile_for_device_type
 from switchbot_mqtt_gateway.switchbot.devices.registry import build_device
 from switchbot_mqtt_gateway.switchbot.normalization import build_normalized_state
@@ -268,6 +269,27 @@ def test_handle_command_executes_seen_device_command(monkeypatch: pytest.MonkeyP
     assert payload["request_id"] == "request-1"
     assert payload["action"] == "set_power"
     assert payload["status"] == "succeeded"
+    state_topic, state_payload, retain = next(
+        item for item in mqtt.published if item[0] == "devices/AABBCCDDEEFF/state"
+    )
+    assert state_topic == "devices/AABBCCDDEEFF/state"
+    assert retain is True
+    assert state_payload["normalized"]["is_on"] is True
+
+
+def test_ble_ceiling_light_does_not_poll_malformed_basic_info_after_command() -> None:
+    light = BleCeilingLight(scanned_device("AA:BB:CC:DD:EE:FF", "WoCeiling"))
+    calls: list[str] = []
+
+    async def send_command(key: str, *args: Any, **kwargs: Any) -> bytes:
+        calls.append(key)
+        return b"\x01"
+
+    light._send_command = send_command  # type: ignore[method-assign]
+
+    assert asyncio.run(light.turn_on()) is True
+    assert asyncio.run(light.turn_off()) is True
+    assert calls == ["570F540101FF01FFFF", "570F540102FF01FFFF"]
 
 
 def test_handle_command_republishes_duplicate_request(monkeypatch: pytest.MonkeyPatch) -> None:

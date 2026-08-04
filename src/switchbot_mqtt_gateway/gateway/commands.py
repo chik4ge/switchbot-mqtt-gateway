@@ -10,6 +10,8 @@ from switchbot_mqtt_gateway.switchbot.devices.registry import build_device, prof
 from switchbot_mqtt_gateway.switchbot.dispatcher import execute_command
 from switchbot_mqtt_gateway.utils import utc_now
 
+OPTIMISTIC_LIGHT_DEVICE_TYPES = frozenset({"Ceiling Light", "Strip Light"})
+
 
 class CommandService:
     def __init__(self, state: GatewayState, publisher: GatewayPublisher) -> None:
@@ -83,4 +85,57 @@ class CommandService:
             ok = await execute_command(profile, device, payload)
         except Exception as exc:
             return {**result, "status": "failed", "error": str(exc)}
+        if ok is not False and device_info.get("deviceType") in OPTIMISTIC_LIGHT_DEVICE_TYPES:
+            self._publish_optimistic_light_state(device_id, payload)
         return {**result, "status": "succeeded" if ok is not False else "failed"}
+
+    def _publish_optimistic_light_state(
+        self, device_id: str, payload: Mapping[str, Any]
+    ) -> None:
+        normalized = dict(self.state.normalized_states.get(device_id, {}))
+        action = str(payload.get("action") or "")
+        state = str(payload.get("state") or "").lower()
+        value = str(payload.get("value") or "").lower()
+
+        if action in {"set_power", "power"}:
+            if value not in {"on", "off"}:
+                return
+            normalized["is_on"] = value == "on"
+        elif action == "turn_on" or (action in {"set_light", "set_color_temperature_light"} and state == "on"):
+            normalized["is_on"] = True
+        elif action == "turn_off" or (
+            action in {"set_light", "set_color_temperature_light"} and state == "off"
+        ):
+            normalized["is_on"] = False
+
+        if action == "set_light" and "brightness" in payload:
+            normalized["brightness_percent"] = self._ha_brightness_percent(payload["brightness"])
+        elif action == "set_color_temperature_light" and "brightness" in payload:
+            normalized["brightness_percent"] = self._ha_brightness_percent(payload["brightness"])
+        elif action == "set_brightness" and payload.get("value") is not None:
+            normalized["brightness_percent"] = max(0, min(100, int(payload["value"])))
+        elif action == "set_color_temperature" and payload.get("brightness") is not None:
+            normalized["brightness_percent"] = max(0, min(100, int(payload["brightness"])))
+
+        if action in {"set_color_temperature", "set_color_temperature_light"}:
+            color_temperature = payload.get(
+                "value", payload.get("color_temperature_kelvin")
+            )
+            if color_temperature is not None:
+                normalized["color_temperature_kelvin"] = int(color_temperature)
+
+        previous = self.state.latest_states.get(device_id, {})
+        state_payload = {
+            "device_id": device_id,
+            "observed_at": utc_now(),
+            "rssi_dbm": previous.get("rssi_dbm"),
+            "normalized": normalized,
+            "pyswitchbot": previous.get("pyswitchbot", {}),
+        }
+        self.state.normalized_states[device_id] = normalized
+        self.state.latest_states[device_id] = state_payload
+        self.publisher.publish(f"devices/{device_id}/state", state_payload, retain=True)
+
+    @staticmethod
+    def _ha_brightness_percent(value: Any) -> int:
+        return max(0, min(100, round(int(value) * 100 / 255)))
