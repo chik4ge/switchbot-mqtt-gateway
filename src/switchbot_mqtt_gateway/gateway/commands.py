@@ -67,7 +67,7 @@ class CommandService:
         }
         if device_id not in self.state.inventory:
             return {**result, "status": "failed", "error": "device_not_found"}
-        if device_id not in self.state.ble_addresses:
+        if device_id not in self.state.ble_addresses or device_id not in self.state.ble_device_objects:
             return {**result, "status": "failed", "error": "device_not_seen"}
 
         device_info = self.state.inventory[device_id]
@@ -77,7 +77,7 @@ class CommandService:
         try:
             device = build_device(
                 profile,
-                self.state.ble_addresses[device_id],
+                self.state.ble_device_objects[device_id],
                 device_info.get("deviceName"),
             )
             ok = await execute_command(profile, device, payload)

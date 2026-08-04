@@ -83,6 +83,7 @@ class InventoryService:
         for device_id in removed:
             self.state.ble_devices.discard(device_id)
             self.state.ble_addresses.pop(device_id, None)
+            self.state.ble_device_objects.pop(device_id, None)
             self.state.seen.pop(device_id, None)
             self.state.normalized_states.pop(device_id, None)
             self.state.latest_states.pop(device_id, None)

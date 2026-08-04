@@ -48,6 +48,8 @@ class BleService:
         address = parsed.get("address")
         if isinstance(address, str):
             self.state.ble_addresses[device_id] = address
+        if device is not None:
+            self.state.ble_device_objects[device_id] = device
         self.state.seen[device_id] = time.monotonic()
         device_info = self.state.inventory[device_id]
         if is_new_ble_device:

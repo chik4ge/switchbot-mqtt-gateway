@@ -5,6 +5,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
+from bleak.backends.device import BLEDevice
+
 COMMAND_RESULT_CACHE_SIZE = 1000
 
 
@@ -13,6 +15,7 @@ class GatewayState:
     inventory: dict[str, dict[str, Any]] = field(default_factory=dict)
     seen: dict[str, float] = field(default_factory=dict)
     ble_addresses: dict[str, str] = field(default_factory=dict)
+    ble_device_objects: dict[str, BLEDevice] = field(default_factory=dict)
     ble_devices: set[str] = field(default_factory=set)
     normalized_states: dict[str, dict[str, Any]] = field(default_factory=dict)
     latest_states: dict[str, dict[str, Any]] = field(default_factory=dict)

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from bleak.backends.device import BLEDevice
 
 from switchbot_mqtt_gateway.gateway import Gateway
 import switchbot_mqtt_gateway.gateway.commands as gateway_commands
@@ -15,6 +16,7 @@ from switchbot_mqtt_gateway.switchbot.capabilities.color_temperature_light impor
 )
 from switchbot_mqtt_gateway.switchbot.capabilities.dimmable_light import set_light
 from switchbot_mqtt_gateway.switchbot.devices.registry import profile_for_device_type
+from switchbot_mqtt_gateway.switchbot.devices.registry import build_device
 from switchbot_mqtt_gateway.switchbot.normalization import build_normalized_state
 from switchbot_mqtt_gateway.switchbot.openapi import SwitchBotOpenApi
 from switchbot_mqtt_gateway.switchbot.parsing import parse_bool
@@ -50,6 +52,10 @@ def gateway_with_inventory(devices: dict[str, dict[str, Any]]) -> tuple[Gateway,
     mqtt = RecordingMqtt()
     gateway.mqtt = mqtt  # type: ignore[assignment]
     return gateway, mqtt
+
+
+def scanned_device(address: str, name: str = "Light") -> BLEDevice:
+    return BLEDevice(address, name, {"path": f"/org/bluez/hci0/dev_{address.replace(':', '_')}"})
 
 
 def test_refresh_inventory_only_publishes_ble_seen_devices() -> None:
@@ -236,6 +242,7 @@ def test_handle_command_executes_seen_device_command(monkeypatch: pytest.MonkeyP
     )
     gateway.inventory = gateway.api.devices  # type: ignore[attr-defined]
     gateway.ble_addresses["AABBCCDDEEFF"] = "AA:BB:CC:DD:EE:FF"
+    gateway.state.ble_device_objects["AABBCCDDEEFF"] = scanned_device("AA:BB:CC:DD:EE:FF")
 
     class FakeDevice:
         pass
@@ -276,6 +283,7 @@ def test_handle_command_republishes_duplicate_request(monkeypatch: pytest.Monkey
     )
     gateway.inventory = gateway.api.devices  # type: ignore[attr-defined]
     gateway.ble_addresses["AABBCCDDEEFF"] = "AA:BB:CC:DD:EE:FF"
+    gateway.state.ble_device_objects["AABBCCDDEEFF"] = scanned_device("AA:BB:CC:DD:EE:FF")
     calls = 0
 
     class FakeDevice:
@@ -315,6 +323,9 @@ def test_same_request_id_is_executed_for_each_device(monkeypatch: pytest.MonkeyP
     gateway, _ = gateway_with_inventory(devices)
     gateway.inventory = devices
     gateway.ble_addresses.update({"DEVICE1": "AA:AA", "DEVICE2": "BB:BB"})
+    gateway.state.ble_device_objects.update(
+        {"DEVICE1": scanned_device("AA:AA"), "DEVICE2": scanned_device("BB:BB")}
+    )
     calls = 0
 
     async def fake_execute(*_args: object) -> bool:
@@ -350,6 +361,7 @@ def test_concurrent_duplicate_command_is_executed_once(
     )
     gateway.inventory = gateway.api.devices  # type: ignore[attr-defined]
     gateway.ble_addresses["DEVICE1"] = "AA:BB"
+    gateway.state.ble_device_objects["DEVICE1"] = scanned_device("AA:BB")
     calls = 0
     release = asyncio.Event()
 
@@ -474,6 +486,7 @@ def test_color_temperature_command_uses_last_brightness(
     )
     gateway.inventory = gateway.api.devices  # type: ignore[attr-defined]
     gateway.ble_addresses["DEVICE1"] = "AA:BB"
+    gateway.state.ble_device_objects["DEVICE1"] = scanned_device("AA:BB")
     gateway.state.normalized_states["DEVICE1"] = {"brightness_percent": 37}
     received: dict[str, Any] = {}
 
@@ -666,6 +679,7 @@ def test_command_fails_for_unsupported_action(monkeypatch: pytest.MonkeyPatch) -
     )
     gateway.inventory = gateway.api.devices  # type: ignore[attr-defined]
     gateway.ble_addresses["AABBCCDDEEFF"] = "AA:BB:CC:DD:EE:FF"
+    gateway.state.ble_device_objects["AABBCCDDEEFF"] = scanned_device("AA:BB:CC:DD:EE:FF")
 
     class FakeDevice:
         pass
@@ -676,3 +690,15 @@ def test_command_fails_for_unsupported_action(monkeypatch: pytest.MonkeyPatch) -
 
     assert result["status"] == "failed"
     assert result["error"] == "unsupported_action"
+
+
+def test_build_device_preserves_scanned_device_details() -> None:
+    ble_device = scanned_device("AA:BB:CC:DD:EE:FF")
+    profile = profile_for_device_type("Strip Light")
+    assert profile is not None
+
+    device = build_device(profile, ble_device, "Renamed light")
+
+    assert device._device.address == ble_device.address
+    assert device._device.name == "Renamed light"
+    assert device._device.details == ble_device.details

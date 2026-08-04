@@ -28,8 +28,9 @@ def profile_for_device(device: Mapping[str, Any]) -> DeviceProfile | None:
     return profile_for_device_type(device_type)
 
 
-def build_device(profile: DeviceProfile, address: str, name: str | None = None) -> Any:
+def build_device(profile: DeviceProfile, ble_device: BLEDevice, name: str | None = None) -> Any:
     if profile.device_class is None:
         raise ValueError("unsupported_device_type")
-    return profile.device_class(BLEDevice(address, name, None))
-
+    if name is not None and ble_device.name != name:
+        ble_device = BLEDevice(ble_device.address, name, ble_device.details)
+    return profile.device_class(ble_device)
