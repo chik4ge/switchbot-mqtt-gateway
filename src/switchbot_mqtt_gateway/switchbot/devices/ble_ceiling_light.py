@@ -13,7 +13,8 @@ class BleCeilingLight(PySwitchbotCeilingLight):
             raise RuntimeError("ceiling_light_command_unavailable")
         result = await self._send_command(command)
         success = self._check_command_result(result, 0, {1})
-        self._override_state({"isOn": is_on})
+        if self._sb_adv_data is not None:
+            self._override_state({"isOn": is_on})
         self._fire_callbacks()
         return success
 
@@ -32,7 +33,8 @@ class BleCeilingLight(PySwitchbotCeilingLight):
         hex_data = f"{brightness:02X}{color_temp:04X}"
         result = await self._send_command(self._set_brightness_command.format(hex_data))
         success = self._check_command_result(result, 0, {1})
-        self._override_state({"brightness": brightness, "isOn": True})
+        if self._sb_adv_data is not None:
+            self._override_state({"brightness": brightness, "isOn": True})
         self._fire_callbacks()
         return success
 
@@ -44,8 +46,9 @@ class BleCeilingLight(PySwitchbotCeilingLight):
         result = await self._send_command(self._set_color_temp_command.format(hex_data))
         success = self._check_command_result(result, 0, {1})
         self._state["cw"] = color_temp
-        self._override_state(
-            {"brightness": brightness, "isOn": True, "cw": color_temp}
-        )
+        if self._sb_adv_data is not None:
+            self._override_state(
+                {"brightness": brightness, "isOn": True, "cw": color_temp}
+            )
         self._fire_callbacks()
         return success
