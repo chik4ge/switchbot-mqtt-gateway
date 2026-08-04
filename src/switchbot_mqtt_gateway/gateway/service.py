@@ -28,7 +28,7 @@ class Gateway:
         self.state = GatewayState()
         self.publisher = GatewayPublisher(settings)
         self.inventory_service = InventoryService(self.api, self.state, self.publisher)
-        self.command_service = CommandService(self.state, self.publisher)
+        self.command_service = CommandService(self.state, self.publisher, cloud_api=self.api)
         self.ble_service = BleService(self.state, self.publisher, self.inventory_service)
 
     @property
