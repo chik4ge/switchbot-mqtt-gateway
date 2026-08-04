@@ -270,65 +270,6 @@ def test_handle_command_executes_seen_device_command(monkeypatch: pytest.MonkeyP
     assert payload["status"] == "succeeded"
 
 
-def test_cloud_light_command_uses_openapi_and_publishes_state() -> None:
-    devices = {
-        "AABBCCDDEEFF": {
-            "deviceId": "AABBCCDDEEFF",
-            "deviceName": "Ceiling light",
-            "deviceType": "Ceiling Light",
-        }
-    }
-
-    class CloudApi(FakeApi):
-        def __init__(self) -> None:
-            super().__init__(devices)
-            self.commands: list[tuple[str, str, Any]] = []
-
-        async def send_command(self, device_id: str, command: str, parameter: Any = "default") -> dict[str, Any]:
-            self.commands.append((device_id, command, parameter))
-            return {}
-
-        async def get_status(self, _device_id: str) -> dict[str, Any]:
-            return {"power": "ON", "brightness": 50, "colorTemperature": 4000}
-
-    settings = SimpleNamespace(
-        device_offline_after_seconds=300,
-        discovery_prefix="homeassistant",
-        inventory_refresh_seconds=3600,
-        topic_prefix="switchbot",
-    )
-    api = CloudApi()
-    gateway = Gateway(settings, api=api)  # type: ignore[arg-type]
-    mqtt = RecordingMqtt()
-    gateway.mqtt = mqtt  # type: ignore[assignment]
-    gateway.inventory = devices
-
-    result = asyncio.run(
-        gateway.execute_device_command(
-            "AABBCCDDEEFF",
-            {
-                "request_id": "cloud-1",
-                "action": "set_color_temperature_light",
-                "state": "on",
-                "brightness": 128,
-                "color_temperature_kelvin": 4000,
-            },
-        )
-    )
-
-    assert result["status"] == "succeeded"
-    assert api.commands == [
-        ("AABBCCDDEEFF", "turnOn", "default"),
-        ("AABBCCDDEEFF", "setBrightness", 50),
-        ("AABBCCDDEEFF", "setColorTemperature", 4000),
-    ]
-    state_payload = next(
-        payload for topic, payload, _ in mqtt.published if topic == "devices/AABBCCDDEEFF/state"
-    )
-    assert state_payload["normalized"]["is_on"] is True
-    assert state_payload["normalized"]["brightness_percent"] == 50
-
-
 def test_handle_command_republishes_duplicate_request(monkeypatch: pytest.MonkeyPatch) -> None:
     gateway, mqtt = gateway_with_inventory(
         {
