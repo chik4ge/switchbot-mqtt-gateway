@@ -10,6 +10,13 @@ from bleak.backends.device import BLEDevice
 COMMAND_RESULT_CACHE_SIZE = 1000
 
 
+@dataclass(frozen=True)
+class PendingPowerState:
+    expected_is_on: bool
+    previous_sequence_number: Any
+    expires_at: float
+
+
 @dataclass
 class GatewayState:
     inventory: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -19,6 +26,7 @@ class GatewayState:
     ble_devices: set[str] = field(default_factory=set)
     normalized_states: dict[str, dict[str, Any]] = field(default_factory=dict)
     latest_states: dict[str, dict[str, Any]] = field(default_factory=dict)
+    pending_power_states: dict[str, PendingPowerState] = field(default_factory=dict)
     pending_retained_deletes: dict[str, dict[str, Any]] = field(default_factory=dict)
     command_results: OrderedDict[tuple[str, str], dict[str, Any]] = field(
         default_factory=OrderedDict

@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Mapping
 from typing import Any
 
 from switchbot_mqtt_gateway.gateway.publisher import GatewayPublisher
-from switchbot_mqtt_gateway.gateway.state import COMMAND_RESULT_CACHE_SIZE, GatewayState
+from switchbot_mqtt_gateway.gateway.state import (
+    COMMAND_RESULT_CACHE_SIZE,
+    GatewayState,
+    PendingPowerState,
+)
 from switchbot_mqtt_gateway.switchbot.devices.registry import build_device, profile_for_device
 from switchbot_mqtt_gateway.switchbot.dispatcher import execute_command
 from switchbot_mqtt_gateway.utils import utc_now
 
 OPTIMISTIC_LIGHT_DEVICE_TYPES = frozenset({"Ceiling Light", "Strip Light"})
+OPTIMISTIC_LIGHT_STATE_GRACE_SECONDS = 5.0
 
 
 class CommandService:
@@ -94,19 +100,9 @@ class CommandService:
     ) -> None:
         normalized = dict(self.state.normalized_states.get(device_id, {}))
         action = str(payload.get("action") or "")
-        state = str(payload.get("state") or "").lower()
-        value = str(payload.get("value") or "").lower()
-
-        if action in {"set_power", "power"}:
-            if value not in {"on", "off"}:
-                return
-            normalized["is_on"] = value == "on"
-        elif action == "turn_on" or (action in {"set_light", "set_color_temperature_light"} and state == "on"):
-            normalized["is_on"] = True
-        elif action == "turn_off" or (
-            action in {"set_light", "set_color_temperature_light"} and state == "off"
-        ):
-            normalized["is_on"] = False
+        expected_is_on = self._power_state_from_command(payload)
+        if expected_is_on is not None:
+            normalized["is_on"] = expected_is_on
 
         if action == "set_light" and "brightness" in payload:
             normalized["brightness_percent"] = self._ha_brightness_percent(payload["brightness"])
@@ -125,6 +121,14 @@ class CommandService:
                 normalized["color_temperature_kelvin"] = int(color_temperature)
 
         previous = self.state.latest_states.get(device_id, {})
+        if expected_is_on is not None:
+            self.state.pending_power_states[device_id] = PendingPowerState(
+                expected_is_on=expected_is_on,
+                previous_sequence_number=self.state.normalized_states.get(device_id, {}).get(
+                    "sequence_number"
+                ),
+                expires_at=time.monotonic() + OPTIMISTIC_LIGHT_STATE_GRACE_SECONDS,
+            )
         state_payload = {
             "device_id": device_id,
             "observed_at": utc_now(),
@@ -135,6 +139,24 @@ class CommandService:
         self.state.normalized_states[device_id] = normalized
         self.state.latest_states[device_id] = state_payload
         self.publisher.publish(f"devices/{device_id}/state", state_payload, retain=True)
+
+    @staticmethod
+    def _power_state_from_command(payload: Mapping[str, Any]) -> bool | None:
+        action = str(payload.get("action") or "")
+        if action in {"set_power", "power"}:
+            value = str(payload.get("value") or "").lower()
+            if value in {"on", "off"}:
+                return value == "on"
+            return None
+        if action == "turn_on":
+            return True
+        if action == "turn_off":
+            return False
+        if action in {"set_light", "set_color_temperature_light"}:
+            state = str(payload.get("state") or "").lower()
+            if state in {"on", "off"}:
+                return state == "on"
+        return None
 
     @staticmethod
     def _ha_brightness_percent(value: Any) -> int:

@@ -87,6 +87,7 @@ class InventoryService:
             self.state.seen.pop(device_id, None)
             self.state.normalized_states.pop(device_id, None)
             self.state.latest_states.pop(device_id, None)
+            self.state.pending_power_states.pop(device_id, None)
         self.publish_inventory()
         log("inventory_refreshed", devices_total=len(devices), devices_removed=len(removed))
 

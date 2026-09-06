@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -63,6 +64,8 @@ class BleService:
             parsed,
             rssi_dbm,
         )
+        if not self._should_publish_state(device_id, normalized):
+            return
         self.state.normalized_states[device_id] = normalized
         state_payload = {
             "device_id": device_id,
@@ -74,6 +77,41 @@ class BleService:
         self.state.latest_states[device_id] = state_payload
         self.publisher.publish(f"devices/{device_id}/state", state_payload, retain=True)
         log("ble_device_seen", device_id=device_id)
+
+    def _should_publish_state(self, device_id: str, normalized: Mapping[str, Any]) -> bool:
+        pending = self.state.pending_power_states.get(device_id)
+        if pending is None:
+            return True
+
+        now = time.monotonic()
+        if now >= pending.expires_at:
+            self.state.pending_power_states.pop(device_id, None)
+            return True
+
+        observed_is_on = normalized.get("is_on")
+        if observed_is_on is None or observed_is_on == pending.expected_is_on:
+            if observed_is_on == pending.expected_is_on:
+                self.state.pending_power_states.pop(device_id, None)
+            return True
+
+        observed_sequence_number = normalized.get("sequence_number")
+        if (
+            pending.previous_sequence_number is not None
+            and observed_sequence_number is not None
+            and observed_sequence_number != pending.previous_sequence_number
+        ):
+            self.state.pending_power_states.pop(device_id, None)
+            return True
+
+        log(
+            "ble_state_ignored_during_command_grace",
+            logging.DEBUG,
+            device_id=device_id,
+            expected_is_on=pending.expected_is_on,
+            observed_is_on=observed_is_on,
+            observed_sequence_number=observed_sequence_number,
+        )
+        return False
 
     def resolve_device_id(self, address: str, parsed: Mapping[str, Any]) -> str | None:
         if address in self.state.inventory:

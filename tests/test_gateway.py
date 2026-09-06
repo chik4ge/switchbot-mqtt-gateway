@@ -277,6 +277,74 @@ def test_handle_command_executes_seen_device_command(monkeypatch: pytest.MonkeyP
     assert state_payload["normalized"]["is_on"] is True
 
 
+def test_stale_ble_state_does_not_override_recent_power_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    device_id = "AABBCCDDEEFF"
+    address = "AA:BB:CC:DD:EE:FF"
+    gateway, mqtt = gateway_with_inventory(
+        {
+            device_id: {
+                "deviceId": device_id,
+                "deviceName": "Light strip",
+                "deviceType": "Strip Light",
+                "enableCloudService": True,
+            }
+        }
+    )
+    gateway.inventory = gateway.api.devices  # type: ignore[attr-defined]
+
+    gateway.publish_ble_state(
+        device_id,
+        {"address": address, "data": {"data": {"isOn": False, "sequence_number": 7}}},
+        device=None,
+    )
+    gateway.state.ble_device_objects[device_id] = scanned_device(address)
+
+    class FakeDevice:
+        pass
+
+    async def fake_execute(_profile: object, device: object, _payload: dict[str, Any]) -> bool:
+        assert isinstance(device, FakeDevice)
+        return True
+
+    monkeypatch.setattr(gateway_commands, "build_device", lambda *_args: FakeDevice())
+    monkeypatch.setattr(gateway_commands, "execute_command", fake_execute)
+
+    asyncio.run(
+        gateway.handle_command(
+            device_id,
+            {"request_id": "request-1", "action": "set_power", "value": "on"},
+        )
+    )
+
+    state_topic = f"devices/{device_id}/state"
+    state_messages = [payload for topic, payload, _ in mqtt.published if topic == state_topic]
+    assert state_messages[-1]["normalized"]["is_on"] is True
+    state_message_count = len(state_messages)
+
+    gateway.publish_ble_state(
+        device_id,
+        {"address": address, "data": {"data": {"isOn": False, "sequence_number": 7}}},
+        device=None,
+    )
+
+    state_messages = [payload for topic, payload, _ in mqtt.published if topic == state_topic]
+    assert len(state_messages) == state_message_count
+    assert gateway.state.latest_states[device_id]["normalized"]["is_on"] is True
+
+    gateway.publish_ble_state(
+        device_id,
+        {"address": address, "data": {"data": {"isOn": True, "sequence_number": 8}}},
+        device=None,
+    )
+
+    state_messages = [payload for topic, payload, _ in mqtt.published if topic == state_topic]
+    assert len(state_messages) == state_message_count + 1
+    assert state_messages[-1]["normalized"]["is_on"] is True
+    assert device_id not in gateway.state.pending_power_states
+
+
 def test_ble_ceiling_light_does_not_poll_malformed_basic_info_after_command() -> None:
     light = BleCeilingLight(scanned_device("AA:BB:CC:DD:EE:FF", "WoCeiling"))
     calls: list[str] = []
