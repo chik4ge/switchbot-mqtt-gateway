@@ -14,7 +14,7 @@ from switchbot_mqtt_gateway.gateway.state import GatewayState
 from switchbot_mqtt_gateway.switchbot.ble import parse_switchbot_advertisement
 from switchbot_mqtt_gateway.switchbot.devices.registry import profile_for_device
 from switchbot_mqtt_gateway.switchbot.normalization import build_normalized_state
-from switchbot_mqtt_gateway.utils import log, utc_now
+from switchbot_mqtt_gateway.utils import log, to_jsonable, utc_now
 
 
 class BleService:
@@ -30,13 +30,42 @@ class BleService:
 
     def on_advertisement(self, device: BLEDevice, advertisement: AdvertisementData) -> None:
         parsed = parse_switchbot_advertisement(device, advertisement)
-        if not parsed:
-            return
         address = getattr(device, "address", "").replace(":", "").upper()
-        device_id = self.resolve_device_id(address, parsed)
+        if parsed:
+            device_id = self.resolve_device_id(address, parsed)
+        else:
+            # pyswitchbot does not recognize every SwitchBot model. Keep the
+            # raw advertisement so an inventory device is still forwarded.
+            device_id = address if address in self.state.inventory else None
+            parsed = self.raw_advertisement(device, advertisement)
         if not device_id or device_id not in self.state.inventory:
             return
         self.publish_state(device_id, parsed, device)
+
+    @staticmethod
+    def raw_advertisement(
+        device: BLEDevice, advertisement: AdvertisementData
+    ) -> dict[str, Any]:
+        return to_jsonable(
+            {
+                "address": device.address,
+                "data": {
+                    "rawAdvData": advertisement.service_data,
+                    "model": advertisement.local_name or device.name,
+                    "data": {},
+                },
+                "rawAdvertisement": {
+                    "local_name": advertisement.local_name,
+                    "manufacturer_data": advertisement.manufacturer_data,
+                    "service_data": advertisement.service_data,
+                    "service_uuids": advertisement.service_uuids,
+                    "tx_power": advertisement.tx_power,
+                    "rssi": advertisement.rssi,
+                },
+                "rssi": advertisement.rssi,
+                "active": bool(advertisement.service_data),
+            }
+        )
 
     def publish_state(
         self,
